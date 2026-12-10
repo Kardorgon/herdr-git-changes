@@ -570,7 +570,7 @@ export class Panel {
 
   // --- menus ------------------------------------------------------------------
 
-  menu(items, cx, width = 250) {
+  menu(items, cx, width = 250, search = false) {
     if (!this.root || this.context !== key()) return;
     const root = this.root, on = this.on, context = this.context;
     const actions = this.menuActions = {}, serial = ++this.menuSerial;
@@ -587,7 +587,7 @@ export class Panel {
       const { run: _r, ...rest } = it;
       return { ...rest, id };
     }).filter((it, i, a) => !(it.separator && (i === 0 || i === a.length - 1 || a[i - 1].separator)));
-    openOverlay({ mod: "git-changes", kind: "popup", at: "pointer", width, height: menuHeight(out), props: { role: "menu", owner: this.uid, items: out } });
+    openOverlay({ mod: "git-changes", kind: "popup", at: "pointer", width, height: menuHeight(out, search), props: { role: "menu", owner: this.uid, items: out, search } });
     cx.notify();
   }
 
@@ -775,10 +775,10 @@ export class Panel {
       const r = await exec("git", [...G.READ, ...G.BRANCHES], { cwd: root, on });
       const names = r.code === 0 ? r.stdout.split("\n").filter(Boolean) : [];
       this.menu([
-        ...names.map((n) => ({ label: n, check: n === current, run: (cx) => n !== current && this.act(cx, "Switch branch", G.checkoutArgs(n), { done: `Switched to ${n}` }) })),
+        ...names.map((n) => ({ filterable: true, label: n, check: n === current, run: (cx) => n !== current && this.act(cx, "Switch branch", G.checkoutArgs(n), { done: `Switched to ${n}` }) })),
         { separator: true },
         current && { label: "Copy branch name", icon: "copy", copy: current },
-      ], cx, 280);
+      ], cx, 280, true);
     });
   }
 
