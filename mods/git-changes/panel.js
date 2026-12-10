@@ -27,7 +27,46 @@ import { History } from "./history.js";
 import { ROW, OUTER, START, PAD, INDENT, ACTION, COUNT, COUNT_GAP, BRANCH, FOLDABLE, buildRows, buildBranchRows, filesInside, matchingPath, isFolded, stepIndex, zoneAt } from "./rows.js";
 
 // The focused terminal's folder, or `props.folder` when opened as a pane on one repository.
+const PICKS_KEY = "repoPicks";
+const readPicks = () => { try { return JSON.parse(localStorage.getItem(PICKS_KEY) ?? "{}"); } catch { return {}; } };
+const savePick = (parent, repo) => {
+  const picks = readPicks();
+  if (repo) picks[parent] = repo; else delete picks[parent];
+  localStorage.setItem(PICKS_KEY, JSON.stringify(picks));
+};
+
+/** The immediate subfolders of `folder` that are git repositories, for a folder that holds several. */
+async function childRepos(folder) {
+  const base = folder.replace(/[\\/]+$/, "");
+  const scripts = [
+    ["sh", ["-c", 'for d in */; do [ -e "${d}.git" ] && echo "${d%/}"; done; true']],
+    ["powershell", ["-NoProfile", "-Command", "Get-ChildItem -Directory | Where-Object { Test-Path (Join-Path $_.FullName '.git') } | ForEach-Object Name"]],
+  ];
+  for (const [cmd, args] of scripts) {
+    try {
+      const r = await exec(cmd, args, { cwd: base, on: null });
+      if (r.code !== 0) continue;
+      return r.stdout.split(/\r?\n/).map((n) => n.trim()).filter(Boolean).sort((x, y) => x.localeCompare(y)).map((name) => ({ name, path: `${base}/${name}` }));
+    } catch { /* try the next shell */ }
+  }
+  return [];
+}
+
+// The focused terminal's folder, or a repository picked inside it (see pickRepo).
+// The panel and its diff tab are mod panes: focusing them reports the repository already shown,
+// not the terminal's folder, so the parent is also found from the picked repository.
+let chooserFor = null;
 function location() {
+  const loc = baseLocation();
+  if (loc.on) return loc;
+  if (chooserFor && loc.fromDiff) return { cwd: chooserFor, on: null };
+  const picks = readPicks(), picked = picks[loc.cwd];
+  if (picked) return { cwd: picked, on: null, parent: loc.cwd };
+  const parent = Object.keys(picks).find((k) => picks[k] === loc.cwd);
+  return parent ? { ...loc, parent } : loc;
+}
+
+function baseLocation() {
   const fixed = props()?.folder;
   if (fixed) return { cwd: fixed, on: props()?.on ?? null };
   const space = spaces().find((s) => s.active), f = focused();
@@ -35,7 +74,7 @@ function location() {
   // The diff tab is a mod pane with no folder: keep showing the repository it shows.
   if (pane?.mod === "git-changes") {
     const shown = shownSource(space?.id) ?? (shared("git-changes.forgeView") ?? {})[space?.id]?.source;
-    if (shown) return { cwd: shown.root, on: shown.on ?? null };
+    if (shown) return { cwd: shown.root, on: shown.on ?? null, fromDiff: true };
   }
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on };
@@ -184,7 +223,13 @@ export class Panel {
       try {
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
         if (key() !== context) return;
-        if (top.code !== 0) { this.reset(); this.error = "Not a git repository"; return; }
+        if (top.code !== 0) {
+          this.reset(); this.error = "Not a git repository";
+          this.repos = on ? [] : await childRepos(cwd);
+          if (key() === context && this.repos.length) this.error = "Pick a repository";
+          return;
+        }
+        this.repos = null;
         const root = top.stdout.trim(), git = (args) => exec("git", [...G.READ, ...args], { cwd: root, on });
         const status = await git(G.STATUS);
         if (status.code !== 0) throw new Error(G.gitError(status));
@@ -1053,6 +1098,20 @@ export class Panel {
     return view.child(this.repoList(t, this.selectedKey(this.repoKeys(), shown)));
   }
 
+  /** Picks which repository to show for the folder in focus (null goes back to the list). */
+  pickRepo(path, cx) {
+    const parent = location().parent ?? chooserFor ?? baseLocation().cwd;
+    savePick(parent, path);
+    chooserFor = path ? null : parent;
+    this.refresh(cx);
+    cx.notify();
+  }
+
+  repoChoice(t, label, path) {
+    return div().id(`repo-${label}`).h(26).px(8).flex().items_center().rounded(4).cursor_pointer().text_size(12).text_color(t.foreground)
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pickRepo(path, cx)).child(label);
+  }
+
   noMatchText() { return `No files match “${this.filter.trim()}”`; }
 
   filterBar(t) {
@@ -1072,7 +1131,8 @@ export class Panel {
 
   changesView(t, shown) {
     const list = v_flex().id("git-changes-list").flex_1().min_h(0);
-    if (!this.root) return list.p(6).child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : "No folder")));
+    if (!this.root) return list.p(6).child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : "No folder")))
+      .children((this.repos ?? []).map((r) => this.repoChoice(t, r.name, r.path)));
     const unmatched = this.entries.length > 0 && !matchingPath(this.entries, this.filter).length;
     return list.when(this.entries.length === 0, (e) => e.child(this.emptyNotice(t)))
       .when(unmatched, (e) => e.child(div().p(12).text_color(t.dim).child(this.noMatchText())))
@@ -1389,6 +1449,7 @@ export class Panel {
         else if (e.key === "escape" && this.filtering) { this.filtering = false; this.clearFilter(cx); this.handle.focus(); cx.stop_propagation(); }
         else if (this.listTakes(e.keystroke) && this.navigate(e.keystroke, cx)) cx.stop_propagation();
       })
+      .when(Boolean(location().parent), (e) => e.child(this.repoChoice(t, "‹ All repositories", null)))
       .child(this.tabs(t))
       .when(Boolean(this.root), (e) => e.child(this.toolbar(t)))
       .when(Boolean(this.root) && !history, (e) => e.child(this.filterBar(t)))
