@@ -26,7 +26,6 @@ import { PREVIEW_WIDTH, previewHeight } from "./commit-preview.js";
 import { History } from "./history.js";
 import { ROW, OUTER, START, PAD, INDENT, ACTION, COUNT, COUNT_GAP, BRANCH, FOLDABLE, buildRows, buildBranchRows, filesInside, matchingPath, isFolded, stepIndex, zoneAt } from "./rows.js";
 
-// The focused terminal's folder, or `props.folder` when opened as a pane on one repository.
 const PICKS_KEY = "repoPicks";
 const readPicks = () => { try { return JSON.parse(localStorage.getItem(PICKS_KEY) ?? "{}"); } catch { return {}; } };
 const savePick = (parent, repo) => {
@@ -66,6 +65,7 @@ function location() {
   return parent ? { ...loc, parent } : loc;
 }
 
+// The focused terminal's folder, or `props.folder` when opened as a pane on one repository.
 function baseLocation() {
   const fixed = props()?.folder;
   if (fixed) return { cwd: fixed, on: props()?.on ?? null };
@@ -79,7 +79,7 @@ function baseLocation() {
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on };
 }
-const key = () => JSON.stringify(location());
+const key = () => { const { cwd, on } = location(); return JSON.stringify({ cwd, on }); };
 const itemKey = (it) => (it ? `${it.area}:${it.ref ?? it.hash ?? it.path ?? ""}` : "");
 const repoRowKey = (shown) => (shown?.area === "base-file" ? `file:${shown.path}` : null);
 const historyRowKey = (shown) => (shown?.area === "all" ? G.UNCOMMITTED : shown?.area === "commit" ? shown.hash : null);
@@ -213,7 +213,7 @@ export class Panel {
     if (context !== this.context) {
       this.context = context; this.contextVersion = (this.contextVersion ?? 0) + 1; this.reset();
       this.message = ""; this.editor.set_value(""); this.amend = false;
-      this.error = null; this.note = null; this.watched = null;
+      this.error = null; this.note = null; this.watched = null; this.repos = null;
     }
     if (this.loading || this.busy) { this.again = true; return; }
     if (!cwd) return;
@@ -225,8 +225,10 @@ export class Panel {
         if (key() !== context) return;
         if (top.code !== 0) {
           this.reset(); this.error = "Not a git repository";
-          this.repos = on ? [] : await childRepos(cwd);
-          if (key() === context && this.repos.length) this.error = "Pick a repository";
+          const repos = on ? [] : await childRepos(cwd);
+          if (key() !== context) return;
+          this.repos = repos; this.reposFolder = cwd;
+          if (repos.length) this.error = "Pick a repository";
           return;
         }
         this.repos = null;
@@ -1100,7 +1102,7 @@ export class Panel {
 
   /** Picks which repository to show for the folder in focus (null goes back to the list). */
   pickRepo(path, cx) {
-    const parent = location().parent ?? chooserFor ?? baseLocation().cwd;
+    const parent = path ? this.reposFolder : location().parent;
     savePick(parent, path);
     chooserFor = path ? null : parent;
     this.refresh(cx);

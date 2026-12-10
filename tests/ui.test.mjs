@@ -296,6 +296,17 @@ await test("the panel keeps its repository while the diff tab has the focus", as
   assert.ok(texts(panel.render(cx)).includes("app.ts"));
 });
 
+await test("a typed commit message stays when the focus moves from the terminal to the diff tab", async () => {
+  const onDiff = H.focused;
+  H.focused = { space: "sp1", tab: "tb1", pane: "p1", terminal: "t1", cwd: repo };
+  panel.refresh(cx); await settle();
+  panel.editor.set_value("wip"); panel.message = "wip";
+  H.focused = onDiff;
+  panel.render(cx); await settle();
+  assert.equal(panel.message, "wip");
+  panel.editor.set_value(""); panel.message = "";
+});
+
 await test("picking another file reuses the tab and renames it", async () => {
   H.runs = [];
   clickRow(panel.render(cx), "file:docs/usage.md");
