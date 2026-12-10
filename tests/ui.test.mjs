@@ -1853,6 +1853,34 @@ await test("a thread keeps the agent it started with when another one is selecte
   assert.equal(providerKeyOf({ provider: "codex", terminal: "t1" }, "cursor"), "codex", "another agent's thread stays with it");
   assert.equal(providerKeyOf({}, "cursor"), "cursor", "a thread not yet asked takes the selected agent");
 });
+await test("right-clicking a branch in the switcher opens its actions, and a pick runs them", async () => {
+  H.currentProps = { folder: repo };
+  panel.refresh(cx); await settle();
+  const home = git("branch", "--show-current").trim();
+  git("switch", "-q", "-c", "side"); writeFileSync(join(repo, "side.txt"), "s"); git("add", "side.txt"); git("commit", "-qm", "side");
+  git("switch", "-q", home);
+  try {
+    panel.refresh(cx); await settle();
+    panel.branchMenu(cx); await settle();
+    const overlay = H.overlays.at(-1), item = overlay.props.items.find((it) => it.label === "side");
+    assert.ok(overlay.props.search && item.sub, "the switcher searches and each branch carries a menu");
+    const { menuHeight } = await import(pathToFileURL(join(lib, "menu.js")).href);
+    assert.ok(overlay.height >= menuHeight(item.sub) + 37, "the popup is tall enough for the branch menu plus its back row");
+    const saved = H.currentProps;
+    H.currentProps = { ...overlay.props, overlay: "test-popup" };
+    try {
+      const menu = new Menu(); menu.init(cx);
+      menu.openSub(overlay.props.items.indexOf(item), cx);
+      assert.ok(menu.items[0].back, "headed by a way back");
+      const merge = menu.items.findIndex((it) => it.label === `Merge side into ${home}`);
+      assert.ok(merge >= 0, "merge is offered");
+      assert.ok(!menu.items.find((it) => it.label === "Delete branch").disabled);
+      menu.choose(merge, cx);
+    } finally { H.currentProps = saved; }
+    panel.takePick(cx); await settle();
+    assert.ok(readFileSync(join(repo, "side.txt"), "utf8") === "s", "the merge ran");
+  } finally { git("reset", "-q", "--hard", "HEAD"); }
+});
 rmSync(base, { recursive: true, force: true });
 console.log(`\n${passed} passed${process.exitCode ? ", some failed" : ""}`);
 clearInterval(keepAlive);

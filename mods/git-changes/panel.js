@@ -621,19 +621,20 @@ export class Panel {
     if (!this.root || this.context !== key()) return;
     const root = this.root, on = this.on, context = this.context;
     const actions = this.menuActions = {}, serial = ++this.menuSerial;
-    const out = items.filter(Boolean).map((it, i) => {
+    const build = (list, prefix) => list.filter(Boolean).map((it, i) => {
       if (it.separator) return { separator: true };
       // IDs never repeat in this panel, even when an old popup delivers late.
-      const id = `m${serial}-${i}`;
+      const id = `${prefix}-${i}`;
       if (it.run) actions[id] = (cx) => {
         // Check at execution, not just receipt: takePick schedules another task.
         if (this.menuActions !== actions || this.root !== root || this.on !== on || this.context !== context || key() !== context) return;
         this.menuActions = {};
         it.run(cx);
       };
-      const { run: _r, ...rest } = it;
-      return { ...rest, id };
+      const { run: _r, sub, ...rest } = it;
+      return { ...rest, id, ...(sub ? { sub: build(sub, id) } : {}) };
     }).filter((it, i, a) => !(it.separator && (i === 0 || i === a.length - 1 || a[i - 1].separator)));
+    const out = build(items, `m${serial}`);
     openOverlay({ mod: "git-changes", kind: "popup", at: "pointer", width, height: menuHeight(out, search), props: { role: "menu", owner: this.uid, items: out, search } });
     cx.notify();
   }
@@ -820,13 +821,35 @@ export class Panel {
     const root = this.root, on = this.on, current = this.branch?.head;
     cx.spawn(async (cx) => {
       const r = await exec("git", [...G.READ, ...G.BRANCHES], { cwd: root, on });
-      const names = r.code === 0 ? r.stdout.split("\n").filter(Boolean) : [];
+      const branches = r.code === 0 ? G.parseBranches(r.stdout) : [];
       this.menu([
-        ...names.map((n) => ({ filterable: true, label: n, check: n === current, run: (cx) => n !== current && this.act(cx, "Switch branch", G.checkoutArgs(n), { done: `Switched to ${n}` }) })),
+        ...branches.map((b) => ({ filterable: true, label: b.name, check: b.name === current, sub: this.branchActions(b, current),
+          run: (cx) => b.name !== current && this.act(cx, "Switch branch", G.checkoutArgs(b.name), { done: `Switched to ${b.name}` }) })),
         { separator: true },
         current && { label: "Copy branch name", icon: "copy", copy: current },
       ], cx, 280, true);
     });
+  }
+
+  /** The right-click menu of one branch in the switcher: what git can do with it from the checked-out branch. */
+  branchActions(b, current) {
+    const n = b.name, here = n === current, detached = !current || Boolean(this.branch?.detached), cur = current ?? "current";
+    const u = here ? null : G.updateBranchArgs(b);
+    return [
+      { label: "Checkout", icon: "branch", disabled: here, run: (cx) => this.act(cx, "Switch branch", G.checkoutArgs(n), { done: `Switched to ${n}` }) },
+      { label: `Checkout and rebase onto ${cur}`, icon: "branch", disabled: here || detached, run: (cx) => this.act(cx, "Rebase", G.checkoutRebaseArgs(n, current), { done: `Rebased ${n} onto ${current}` }) },
+      { separator: true },
+      here
+        ? { label: "Update (pull)", icon: "arrow-down-to-line", run: (cx) => this.remote(cx, "pull") }
+        : { label: "Update (fast-forward)", icon: "arrow-down-to-line", disabled: Boolean(u.error), hint: u.error ? "no upstream" : "", run: (cx) => this.act(cx, `Update ${n}`, u.cmds, { remote: true, done: `Updated ${n}` }) },
+      { label: "Push", icon: "push", disabled: !here, hint: here ? "" : "check out first", run: (cx) => this.remote(cx, "push") },
+      { separator: true },
+      { label: `Rebase ${cur} onto ${n}`, icon: "rows", disabled: here || detached, run: (cx) => this.act(cx, "Rebase", G.rebaseArgs(n), { done: `Rebased ${current} onto ${n}` }) },
+      { label: `Merge ${n} into ${cur}`, icon: "commit", disabled: here || detached, run: (cx) => this.act(cx, "Merge", G.mergeArgs(n), { done: `Merged ${n} into ${current}` }) },
+      { separator: true },
+      { label: "Copy branch name", icon: "copy", copy: n },
+      { label: "Delete branch", icon: "trash", danger: true, disabled: here, run: (cx) => this.act(cx, "Delete branch", G.deleteBranchArgs(n), { done: `Deleted ${n}` }) },
+    ];
   }
 
   // --- keyboard ---------------------------------------------------------------
