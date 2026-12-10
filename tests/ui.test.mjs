@@ -185,7 +185,7 @@ H.focused = { space: "sp1", tab: "tb1", pane: "p1", terminal: "t1", cwd: repo };
 const { Panel } = await import(pathToFileURL(join(lib, "panel.js")).href);
 const { DiffView } = await import(pathToFileURL(join(lib, "diff.js")).href);
 const { ForgeView } = await import(pathToFileURL(join(lib, "forge-view.js")).href);
-const { Menu } = await import(pathToFileURL(join(lib, "menu.js")).href);
+const { Menu, menuHeight } = await import(pathToFileURL(join(lib, "menu.js")).href);
 const { zoneCenter } = await import(pathToFileURL(join(lib, "rows.js")).href);
 
 // Exercise the popup's real confirmation and shared-pick protocol, not its callbacks.
@@ -461,6 +461,34 @@ await test("a menu cannot cross machines with the same repository path", async (
   panel.render(cx); await settle();
   try { assert.equal(git("diff", "--cached", "--name-only", "--", file.path), ""); }
   finally { git("reset", "-q", "--", file.path); }
+});
+
+await test("the branch menu's search box filters branches and Enter in it switches to the match, once", async () => {
+  const saved = H.currentProps;
+  const items = [
+    { id: "a", label: "main", filterable: true },
+    { id: "b", label: "feature/Login", filterable: true },
+    { separator: true },
+    { id: "c", label: "Copy branch name", copy: "main" },
+  ];
+  try {
+    H.currentProps = { role: "menu", owner: "search-test", items, search: true, overlay: "test-popup" };
+    const menu = new Menu();
+    menu.init(cx);
+    assert.ok(menu.box.focused, "the search box takes the keyboard");
+    menu.box.set_value(" LOG ");
+    menu.box.handlers.change({}, cx);
+    assert.deepEqual(menu.visible(), [1]);
+    assert.equal(menu.at, 1);
+    delete H.shared["git-changes.pick"];
+    menu.render().handlers.key_down({ key: "enter" }, cx);
+    assert.equal(H.shared["git-changes.pick"], undefined, "Enter in the box is the box's submit, not the menu's key");
+    menu.box.handlers.submit({}, cx);
+    assert.equal(H.shared["git-changes.pick"]?.id, "b");
+  } finally { H.currentProps = saved; }
+  const long = Array.from({ length: 30 }, (_, i) => ({ label: `item ${i}` }));
+  assert.equal(menuHeight(long), 30 * 28 + 10, "a menu without search keeps its full height");
+  assert.equal(menuHeight(long, true), 480, "a search menu is capped and scrolls");
 });
 
 await test("an old amend message read cannot populate the new repository", async () => {

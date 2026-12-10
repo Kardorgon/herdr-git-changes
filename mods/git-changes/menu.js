@@ -12,8 +12,11 @@ import { BOX } from "./rows.js";
 
 export const icon = (name) => `mods/git-changes/icons/${name}.svg`;
 export const SEARCH_ROW = 36, MENU_MAX = 480;
-/** `search` adds the filter box row on top; a long list is capped and scrolls. */
-export const menuHeight = (items, search = false) => Math.min(MENU_MAX, items.reduce((h, it) => h + (it.separator ? 9 : 28), 10) + (search ? SEARCH_ROW : 0));
+/** `search` adds the filter box row on top and caps a long list, which then scrolls. */
+export const menuHeight = (items, search = false) => {
+  const height = items.reduce((h, it) => h + (it.separator ? 9 : 28), 10);
+  return search ? Math.min(MENU_MAX, height + SEARCH_ROW) : height;
+};
 
 /** `state` "all" shows a tick, "some" a dash, anything else an empty box. */
 export function checkbox(id, state, t) {
@@ -31,9 +34,10 @@ export class Menu {
     this.handle = cx.focus_handle();
     this.query = "";
     if (props().search) {
-      // Typing goes to the box; arrows / Enter / Esc still reach the menu's key handler.
+      // Typing and Enter go to the box; arrows / Esc still reach the menu's key handler.
       this.box = InputState.new({ placeholder: "Search branches" });
       this.box.on("change", (_e, cx) => { this.query = this.box.value().trim().toLowerCase(); this.at = this.visible()[0] ?? -1; cx.notify(); });
+      this.box.on("submit", (_e, cx) => this.choose(this.at, cx));
       this.box.focus();
     } else this.handle.focus();
   }
@@ -72,7 +76,7 @@ export class Menu {
       .on_key_down((e, cx) => {
         if (e.key === "down") this.move(1);
         else if (e.key === "up") this.move(-1);
-        else if (e.key === "enter" || (e.key === "space" && !searching)) this.choose(this.at >= 0 ? this.at : (this.query ? (this.visible()[0] ?? -1) : -1), cx);
+        else if ((e.key === "enter" || e.key === "space") && !searching) this.choose(this.at, cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.stop_propagation();
