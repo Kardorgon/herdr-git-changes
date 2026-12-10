@@ -6,12 +6,17 @@
 // The look (popover, 28px rows, arrow keys) follows herdr-git-graph's menu.js
 // (https://github.com/rabeeh-ta/herdr-git-graph, MIT).
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, notify, setShared, theme } from "herdr";
 import { BOX } from "./rows.js";
 
 export const icon = (name) => `mods/git-changes/icons/${name}.svg`;
-export const menuHeight = (items) => items.reduce((h, it) => h + (it.separator ? 9 : 28), 10);
+export const SEARCH_ROW = 36, MENU_MAX = 480;
+/** `search` adds the filter box row on top and caps a long list, which then scrolls. */
+export const menuHeight = (items, search = false) => {
+  const height = items.reduce((h, it) => h + (it.separator ? 9 : 28), 10);
+  return search ? Math.min(MENU_MAX, height + SEARCH_ROW) : height;
+};
 
 /** `state` "all" shows a tick, "some" a dash, anything else an empty box. */
 export function checkbox(id, state, t) {
@@ -27,7 +32,20 @@ export class Menu {
     this.items = props().items ?? [];
     this.at = -1; this.confirming = -1;
     this.handle = cx.focus_handle();
-    this.handle.focus();
+    this.query = "";
+    if (props().search) {
+      // Typing and Enter go to the box; arrows / Esc still reach the menu's key handler.
+      this.box = InputState.new({ placeholder: "Search branches" });
+      this.box.on("change", (_e, cx) => { this.query = this.box.value().trim().toLowerCase(); this.at = this.visible()[0] ?? -1; cx.notify(); });
+      this.box.on("submit", (_e, cx) => this.choose(this.at, cx));
+      this.box.focus();
+    } else this.handle.focus();
+  }
+
+  /** Indices of the items on show; while searching, only the filterable ones whose label matches. */
+  visible() {
+    const all = this.items.map((_, i) => i);
+    return this.query ? all.filter((i) => this.items[i].filterable && this.items[i].label.toLowerCase().includes(this.query)) : all;
   }
 
   choose(i, cx) {
@@ -43,26 +61,32 @@ export class Menu {
   }
 
   move(step) {
-    const n = this.items.length;
+    const vis = this.visible(), n = vis.length;
+    if (!n) return;
+    const from = vis.indexOf(this.at);
     for (let k = 1; k <= n; k++) {
-      const i = (this.at + step * k + n * 2) % n;
+      const i = vis[(from + step * k + n * 2) % n];
       if (!this.items[i].separator && !this.items[i].disabled) { this.at = i; return; }
     }
   }
 
   render() {
-    const t = theme();
-    return v_flex().id("git-changes-menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.5)
+    const t = theme(), searching = Boolean(this.box);
+    return v_flex().id("git-changes-menu").track_focus(this.handle).w_full().min_h(0).when(searching, (e) => e.h_full()).p(5).bg(t.popover).text_size(12.5)
       .on_key_down((e, cx) => {
         if (e.key === "down") this.move(1);
         else if (e.key === "up") this.move(-1);
-        else if (e.key === "enter" || e.key === "space") this.choose(this.at, cx);
+        else if ((e.key === "enter" || e.key === "space") && !searching) this.choose(this.at, cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.stop_propagation();
         cx.notify();
       })
-      .children(this.items.map((it, i) => {
+      .when(searching, (e) => e.child(h_flex().h(30).flex_none().mb(5).px(8).gap(7).items_center().rounded(6).border_1().border_color(t.accent).bg(t.background)
+        .child(svg(icon("search")).size(12).flex_none().text_color(t.accent))
+        .child(Input.new(this.box).flex_1().min_w(0).text_size(12).text_color(t.foreground))))
+      .child(v_flex().id("git-changes-menu-list").flex_1().min_h(0).when(searching, (e) => e.overflow_y_scrollbar()).children(this.visible().map((i) => {
+        const it = this.items[i];
         if (it.separator) return div().mx(7).my(4).h(1).flex_none().bg(t.border);
         const confirm = this.confirming === i, color = it.disabled ? t.dim : it.danger ? t.ansi1 : t.foreground;
         const iconColor = it.disabled ? t.dim : it.tone ? (t[it.tone] ?? t.muted) : it.danger ? t.ansi1 : t.muted;
@@ -75,6 +99,6 @@ export class Menu {
             : svg(icon(it.icon ?? "commit")).size(14).flex_none().text_color(iconColor))
           .child(div().flex_1().min_w(0).truncate().child(confirm ? `Click again: ${it.label}` : it.label))
           .when(Boolean(it.hint), (el) => el.child(div().flex_none().text_size(11).text_color(it.tone ? iconColor : t.dim).child(it.hint)));
-      }));
+      })));
   }
 }
