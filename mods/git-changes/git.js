@@ -450,6 +450,8 @@ export const rebaseArgs = (onto) => [["rebase", onto]];
 export const checkoutRebaseArgs = (name, onto) => [["switch", name], ["rebase", onto]];
 export const mergeArgs = (name) => [["merge", "--no-edit", name]];
 export const deleteBranchArgs = (name) => [["branch", "-d", name]];
+// A new branch starting at `from`, switched to when `checkout` is set.
+export const newBranchArgs = (name, from, checkout) => [checkout ? ["switch", "-c", name, from] : ["branch", name, from]];
 // Fast-forwards a branch that is not checked out from its upstream, without switching to it.
 export function updateBranchArgs(b) {
   if (!b.remote || !b.ref) return { error: `${b.name} has no upstream to update from` };

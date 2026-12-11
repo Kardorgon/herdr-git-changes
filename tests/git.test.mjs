@@ -335,6 +335,18 @@ test("Branch actions: merge, rebase either way, update without checkout, delete"
   assert.ok(!run(r, ["branch", "--list", "feat"]).trim());
 });
 
+test("New branch from another branch, with or without checking it out", () => {
+  const r = repo("new-branch");
+  commit(r, "one"); run(r, ["branch", "base"]); run(r, ["switch", "-q", "base"]); commit(r, "base-2"); run(r, ["switch", "-q", "main"]);
+  runAll(r, G.newBranchArgs("topic", "base", false));
+  assert.equal(status(r).branch.head, "main", "stays where it was");
+  assert.equal(run(r, ["rev-parse", "topic"]).trim(), run(r, ["rev-parse", "base"]).trim(), "starts at the chosen branch");
+  runAll(r, G.newBranchArgs("topic2", "base", true));
+  assert.equal(status(r).branch.head, "topic2");
+  assert.ok(existsSync(join(r, "base-2.txt")), "checked out on top of the chosen branch");
+  assert.throws(() => runAll(r, G.newBranchArgs("topic", "base", false)), "an existing name is refused");
+});
+
 // --- history -------------------------------------------------------------------
 
 test("History: lanes for a merge and an open branch, labels, the dashed row", () => {

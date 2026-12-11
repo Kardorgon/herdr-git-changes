@@ -23,6 +23,7 @@ import { icon, menuHeight, checkbox } from "./menu.js";
 import { showInTab, shownIn, shownSource, getLayout, setLayout } from "./diff.js";
 import { showForgeInTab, openExternal } from "./forge-view.js";
 import { PREVIEW_WIDTH, previewHeight } from "./commit-preview.js";
+import { NEW_BRANCH_WIDTH, NEW_BRANCH_HEIGHT } from "./new-branch.js";
 import { History } from "./history.js";
 import { ROW, OUTER, START, PAD, INDENT, ACTION, COUNT, COUNT_GAP, BRANCH, FOLDABLE, buildRows, buildBranchRows, filesInside, matchingPath, isFolded, stepIndex, zoneAt } from "./rows.js";
 
@@ -644,7 +645,7 @@ export class Panel {
     if (!pick || pick.owner !== this.uid || pick.at === this.pickSeen) return;
     this.pickSeen = pick.at;
     const fn = this.menuActions[pick.id];
-    if (fn) cx.spawn(async (cx) => { fn(cx); cx.notify(); });
+    if (fn) cx.spawn(async (cx) => { fn(cx, pick); cx.notify(); });
   }
 
   fileMenu(e, cx) {
@@ -831,6 +832,24 @@ export class Panel {
     });
   }
 
+  /** Asks for a name, then makes a branch starting at `from`; the dialog answers through the same pick channel as the menus. */
+  newBranchDialog(from, cx) {
+    if (!this.root || this.context !== key()) return;
+    const root = this.root, on = this.on, context = this.context;
+    const id = `m${++this.menuSerial}-new-branch`;
+    const actions = this.menuActions = {};
+    actions[id] = (cx, pick) => {
+      if (this.menuActions !== actions || this.root !== root || this.on !== on || this.context !== context || key() !== context) return;
+      this.menuActions = {};
+      const name = String(pick?.name ?? "").trim();
+      if (!name) return;
+      const checkout = Boolean(pick.checkout);
+      this.act(cx, "New branch", G.newBranchArgs(name, from, checkout), { done: checkout ? `Created and switched to ${name}` : `Created ${name}` });
+    };
+    openOverlay({ mod: "git-changes", kind: "dialog", width: NEW_BRANCH_WIDTH, height: NEW_BRANCH_HEIGHT, props: { role: "branch-new", owner: this.uid, id, from } });
+    cx.notify();
+  }
+
   /** The right-click menu of one branch in the switcher: what git can do with it from the checked-out branch. */
   branchActions(b, current) {
     const n = b.name, here = n === current, detached = !current || Boolean(this.branch?.detached), cur = current ?? "current";
@@ -838,6 +857,7 @@ export class Panel {
     return [
       { label: "Checkout", icon: "branch", disabled: here, run: (cx) => this.act(cx, "Switch branch", G.checkoutArgs(n), { done: `Switched to ${n}` }) },
       { label: `Checkout and rebase onto ${cur}`, icon: "branch", disabled: here || detached, run: (cx) => this.act(cx, "Rebase", G.checkoutRebaseArgs(n, current), { done: `Rebased ${n} onto ${current}` }) },
+      { label: `New branch from ${n}…`, icon: "plus", run: (cx) => this.newBranchDialog(n, cx) },
       { separator: true },
       here
         ? { label: "Update (pull)", icon: "arrow-down-to-line", run: (cx) => this.remote(cx, "pull") }

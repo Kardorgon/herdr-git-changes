@@ -1881,6 +1881,43 @@ await test("right-clicking a branch in the switcher opens its actions, and a pic
     assert.ok(readFileSync(join(repo, "side.txt"), "utf8") === "s", "the merge ran");
   } finally { git("reset", "-q", "--hard", "HEAD"); }
 });
+await test("New branch from a branch asks for a name and a checkout choice, then creates it", async () => {
+  H.currentProps = { folder: repo };
+  panel.refresh(cx); await settle();
+  const home = git("branch", "--show-current").trim();
+  git("branch", "src-branch");
+  const { NewBranch } = await import(pathToFileURL(join(lib, "new-branch.js")).href);
+  const ask = async (name, checkout) => {
+    panel.branchMenu(cx); await settle();
+    const menu = H.overlays.at(-1), item = menu.props.items.find((it) => it.label === "src-branch");
+    const entry = item.sub.find((it) => it.label === "New branch from src-branch…");
+    assert.ok(entry, "the branch menu offers it");
+    const saved = H.currentProps;
+    H.currentProps = { ...menu.props, overlay: "test-popup" };
+    try { const m = new Menu(); m.init(cx); m.openSub(menu.props.items.indexOf(item), cx); m.choose(m.items.findIndex((it) => it.label === entry.label), cx); } finally { H.currentProps = saved; }
+    panel.takePick(cx); await settle();
+    const dialog = H.overlays.at(-1);
+    assert.deepEqual([dialog.kind, dialog.props.role, dialog.props.from], ["dialog", "branch-new", "src-branch"]);
+    H.currentProps = { ...dialog.props, overlay: "test-dialog" };
+    try {
+      const view = new NewBranch(); view.init(cx);
+      assert.equal(view.checkout, true, "checkout is ticked by default");
+      const before = H.shared["git-changes.pick"];
+      view.box.set_value("  "); view.create(cx);
+      assert.equal(H.shared["git-changes.pick"], before, "an empty name posts nothing");
+      if (!checkout) view.toggle(cx);
+      view.box.set_value(name); view.create(cx);
+    } finally { H.currentProps = saved; }
+    panel.takePick(cx); await settle();
+  };
+  try {
+    await ask("topic-a", false);
+    assert.equal(git("branch", "--show-current").trim(), home, "unticked: stays on the current branch");
+    assert.ok(git("branch", "--list", "topic-a").trim(), "unticked: the branch exists");
+    await ask("topic-b", true);
+    assert.equal(git("branch", "--show-current").trim(), "topic-b", "ticked: switched to it");
+  } finally { git("switch", "-q", home); }
+});
 rmSync(base, { recursive: true, force: true });
 console.log(`\n${passed} passed${process.exitCode ? ", some failed" : ""}`);
 clearInterval(keepAlive);
